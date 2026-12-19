@@ -13,6 +13,11 @@
       "preview_id": "local-oauth-kv",
     },
   ],
+  "ratelimits": [
+    { "name": "PASSWORD_RATE_LIMIT", "namespace_id": "878701", "simple": { "limit": 5, "period": 60 } },
+    { "name": "REGISTRATION_RATE_LIMIT", "namespace_id": "878702", "simple": { "limit": 10, "period": 60 } },
+    { "name": "TOKEN_RATE_LIMIT", "namespace_id": "878703", "simple": { "limit": 30, "period": 60 } },
+  ],
   // Keep the archive current even when no tool is called. 18:00 UTC is 03:00 JST.
   "triggers": {
     "crons": ["0 18 * * *"],
@@ -20,6 +25,7 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
+    "logs": { "invocation_logs": false },
   },
   "workers_dev": true,
   "preview_urls": true,
@@ -27,10 +33,12 @@
     "port": 8787,
   },
   "vars": {
-    // Access / refresh / DCR lifetime in seconds. Default is 180 days.
-    "AUTH_TTL_SECONDS": "15552000",
-    // Google login (optional). Set the client id and at least one allowed
-    // Workspace domain; GOOGLE_CLIENT_SECRET goes in Worker secrets.
+    // Refresh token lifetime in seconds. Access tokens last at most an hour.
+    "AUTH_TTL_SECONDS": "2592000",
+    // Change to a new value and deploy to revoke all existing grants.
+    "AUTH_GRANT_EPOCH": "1",
+    // Google login requires explicit opt-in as well as credentials and domains.
+    "GOOGLE_LOGIN_ENABLED": "false",
     "GOOGLE_CLIENT_ID": "",
     "GOOGLE_ALLOWED_DOMAINS": "",
   },

@@ -182,7 +182,7 @@ function authRequired(origin: string) {
 
 export function handleMcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const origin = new URL(request.url).origin;
-  const child = childName(env);
+  const child = familyAuthed(ctx) ? childName(env) : "Baby";
   /** Every tool goes through this, so none can return records without a token. */
   const guarded =
     <A, R>(run: (args: A) => Promise<R>) =>

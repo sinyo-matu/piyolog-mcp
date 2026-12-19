@@ -14,7 +14,8 @@ export const GOOGLE_CALLBACK_PATH = "/callback/google";
  * 許可先が空のまま有効にすると、どの Google アカウントでも通ってしまうため。
  */
 export function googleLoginEnabled(env: Env): boolean {
-  return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && allowedDomains(env).size > 0);
+  return env.GOOGLE_LOGIN_ENABLED === "true"
+    && Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && allowedDomains(env).size > 0);
 }
 
 // カンマ・空白区切り。大文字小文字は区別しない。

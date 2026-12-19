@@ -8,6 +8,7 @@ const realFetch = globalThis.fetch;
 
 function testEnv(overrides: Partial<Env> = {}): Env {
   return {
+    GOOGLE_LOGIN_ENABLED: "true",
     GOOGLE_CLIENT_ID: CLIENT_ID,
     GOOGLE_CLIENT_SECRET: "secret",
     GOOGLE_ALLOWED_DOMAINS: "example.co.jp",
@@ -73,6 +74,10 @@ describe("verifyGoogleCode", () => {
 });
 
 describe("googleLoginEnabled", () => {
+  it("stays off when disabled with existing credentials", () => {
+    assert.equal(googleLoginEnabled(testEnv({ GOOGLE_LOGIN_ENABLED: "false" })), false);
+  });
+
   it("stays off without any allowed domain or email", () => {
     assert.equal(googleLoginEnabled(testEnv({ GOOGLE_ALLOWED_DOMAINS: " , " })), false);
     assert.equal(googleLoginEnabled(testEnv()), true);
