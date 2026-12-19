@@ -3,11 +3,16 @@
 // Runtime types generated with workerd@1.20260918.1 2026-09-21 global_fetch_strictly_public,nodejs_compat
 interface __BaseEnv_Env {
 	OAUTH_KV: KVNamespace;
+	PASSWORD_RATE_LIMIT: RateLimit;
+	REGISTRATION_RATE_LIMIT: RateLimit;
+	TOKEN_RATE_LIMIT: RateLimit;
 	AUTH_PASSWORD: string;
 	COOKIE_ENCRYPTION_KEY: string;
 	PIYOLOG_FEED_URL: string;
 	CHILD_NAME?: string;
 	AUTH_TTL_SECONDS?: string;
+	AUTH_GRANT_EPOCH?: string;
+	GOOGLE_LOGIN_ENABLED?: string;
 	GOOGLE_CLIENT_ID?: string;
 	GOOGLE_CLIENT_SECRET?: string;
 	GOOGLE_ALLOWED_DOMAINS?: string;
@@ -23,7 +28,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "AUTH_PASSWORD" | "COOKIE_ENCRYPTION_KEY" | "PIYOLOG_FEED_URL" | "CHILD_NAME" | "AUTH_TTL_SECONDS">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "AUTH_PASSWORD" | "COOKIE_ENCRYPTION_KEY" | "PIYOLOG_FEED_URL" | "CHILD_NAME" | "AUTH_TTL_SECONDS" | "AUTH_GRANT_EPOCH" | "GOOGLE_LOGIN_ENABLED">> {}
 }
 
 // Begin runtime types

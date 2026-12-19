@@ -1,7 +1,6 @@
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
-import { verifyAuthPassword } from "./auth.ts";
-import { childName } from "./config.ts";
+import { authorizationPolicy, verifyAuthPassword } from "./auth.ts";
 import {
   cookieFlags,
   cookieName,
@@ -115,7 +114,7 @@ async function completeFamilyAuthorization(
       userId: "family",
       metadata: { label },
       scope,
-      props: { family: true },
+      props: { family: true, authorizationPolicy: await authorizationPolicy(env) },
     }));
   } catch {
     return null;
@@ -134,7 +133,7 @@ function clientName(client: { clientName?: string } | null | undefined, clientId
 
 export const app = new Hono<{ Bindings: AppEnv }>();
 
-app.get("/", (c) => homePage(new URL(c.req.url).origin, childName(c.env)));
+app.get("/", (c) => homePage(new URL(c.req.url).origin));
 app.get("/login", (c) => c.redirect("/", 302));
 
 // 認可エンドポイント (GET): リクエストを検証し、パスワード入力画面を返す。
@@ -217,7 +216,8 @@ app.post("/authorize/google", async (c) => {
   }
   const state = randomState();
   const response = c.redirect(googleAuthUrl(c.env, c.req.raw, state), 303);
-  response.headers.append("Set-Cookie", googleStateCookie(c.req.raw, state));
+  const binding = await signValue(`google:${state}:${oauthReqValue}`, c.env.COOKIE_ENCRYPTION_KEY);
+  response.headers.append("Set-Cookie", googleStateCookie(c.req.raw, binding));
   return response;
 });
 
@@ -243,8 +243,9 @@ app.get(GOOGLE_CALLBACK_PATH, async (c) => {
     return fail("認可セッションが切れました。Claude Desktop の連携ボタンからやり直してください。");
   }
   const state = url.searchParams.get("state") ?? "";
-  const expectedState = readCookie(c.req.raw, cookieName(c.req.raw, GOOGLE_STATE_COOKIE)) ?? "";
-  if (!state || !expectedState || !(await signaturesEqual(state, expectedState))) {
+  const binding = readCookie(c.req.raw, cookieName(c.req.raw, GOOGLE_STATE_COOKIE)) ?? "";
+  const expected = await signValue(`google:${state}:${oauthReqValue}`, c.env.COOKIE_ENCRYPTION_KEY);
+  if (!state || !binding || !(await signaturesEqual(binding, expected))) {
     return fail("Google ログインの確認に失敗しました。もう一度お試しください。");
   }
   const code = url.searchParams.get("code");

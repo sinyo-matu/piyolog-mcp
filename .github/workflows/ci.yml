@@ -28,67 +28,49 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-    env:
-      # Google ログインは任意。未設定の値は Worker に渡さない
-      # (wrangler-action は vars / secrets に空の値があると失敗するため)。
-      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-      GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
-      GOOGLE_ALLOWED_DOMAINS: ${{ vars.GOOGLE_ALLOWED_DOMAINS }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check GitHub secrets
-        env:
-          AUTH_PASSWORD: ${{ secrets.AUTH_PASSWORD }}
-          COOKIE_ENCRYPTION_KEY: ${{ secrets.COOKIE_ENCRYPTION_KEY }}
-          PIYOLOG_FEED_URL: ${{ secrets.PIYOLOG_FEED_URL }}
-          CHILD_NAME: ${{ secrets.CHILD_NAME }}
-        run: |
-          missing=
-          for key in AUTH_PASSWORD COOKIE_ENCRYPTION_KEY PIYOLOG_FEED_URL CHILD_NAME; do
-            eval "value=\${$key}"
-            if [ -z "$value" ]; then
-              missing="$missing $key"
-            fi
-          done
-          if [ -n "$missing" ]; then
-            echo "GitHub Actions secrets が未設定です:$missing"
-            echo "gh secret set <NAME> で入れてから workflow を再実行してください。"
-            exit 1
-          fi
-      - name: Upload Google client secret
-        if: env.GOOGLE_CLIENT_SECRET != ''
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: printf '%s' "$GOOGLE_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_CLIENT_SECRET
-      - name: Build deploy command
-        id: deploy-command
-        run: |
-          command="deploy --keep-vars"
-          for key in GOOGLE_CLIENT_ID GOOGLE_ALLOWED_DOMAINS; do
-            eval "value=\${$key}"
-            if [ -n "$value" ]; then
-              command="$command --var $key:$value"
-            fi
-          done
-          echo "command=$command" >> "$GITHUB_OUTPUT"
-      - name: Deploy Worker
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          packageManager: npm
-          command: ${{ steps.deploy-command.outputs.command }}
-          secrets: |
-            AUTH_PASSWORD
-            COOKIE_ENCRYPTION_KEY
-            PIYOLOG_FEED_URL
-            CHILD_NAME
-          vars: |
-            AUTH_TTL_SECONDS
-        env:
           AUTH_PASSWORD: ${{ secrets.AUTH_PASSWORD }}
           COOKIE_ENCRYPTION_KEY: ${{ secrets.COOKIE_ENCRYPTION_KEY }}
           PIYOLOG_FEED_URL: ${{ secrets.PIYOLOG_FEED_URL }}
           CHILD_NAME: ${{ secrets.CHILD_NAME }}
-          AUTH_TTL_SECONDS: ${{ vars.AUTH_TTL_SECONDS || '15552000' }}
+          AUTH_TTL_SECONDS: ${{ vars.AUTH_TTL_SECONDS || '2592000' }}
+          AUTH_GRANT_EPOCH: ${{ vars.AUTH_GRANT_EPOCH || '1' }}
+          GOOGLE_LOGIN_ENABLED: ${{ vars.GOOGLE_LOGIN_ENABLED || 'false' }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          GOOGLE_ALLOWED_DOMAINS: ${{ vars.GOOGLE_ALLOWED_DOMAINS }}
+        run: |
+          if [ "$GOOGLE_LOGIN_ENABLED" != true ] || [ -z "$GOOGLE_CLIENT_SECRET" ] ||
+            [ -z "$GOOGLE_CLIENT_ID" ] || [ -z "$GOOGLE_ALLOWED_DOMAINS" ]; then
+            export GOOGLE_LOGIN_ENABLED=false
+          fi
+          secret_file="$(mktemp "$RUNNER_TEMP/piyo-secrets.XXXXXX")"
+          trap 'rm -f "$secret_file"' EXIT
+          node --input-type=module - "$secret_file" <<'JS'
+          import { writeFileSync } from "node:fs";
+          const names = ["AUTH_PASSWORD", "COOKIE_ENCRYPTION_KEY", "PIYOLOG_FEED_URL", "CHILD_NAME"];
+          if (process.env.GOOGLE_LOGIN_ENABLED === "true") {
+            names.push("GOOGLE_CLIENT_SECRET");
+          }
+          for (const name of names) {
+            if (!process.env[name]) throw new Error(`Missing secret: ${name}`);
+          }
+          writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(names.map((name) => [name, process.env[name]]))));
+          JS
+          args=(--var "AUTH_TTL_SECONDS:$AUTH_TTL_SECONDS" --var "AUTH_GRANT_EPOCH:$AUTH_GRANT_EPOCH"
+            --var "GOOGLE_LOGIN_ENABLED:$GOOGLE_LOGIN_ENABLED")
+          if [ "$GOOGLE_LOGIN_ENABLED" = true ]; then
+            args+=(--var "GOOGLE_CLIENT_ID:$GOOGLE_CLIENT_ID"
+              --var "GOOGLE_ALLOWED_DOMAINS:$GOOGLE_ALLOWED_DOMAINS")
+          fi
+          npx --no-install wrangler deploy --secrets-file "$secret_file" "${args[@]}"

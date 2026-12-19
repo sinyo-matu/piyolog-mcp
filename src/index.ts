@@ -1,10 +1,12 @@
-import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { OAuthError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { app } from "./app.ts";
-import { authTtlSeconds } from "./config.ts";
+import { hasCurrentAuthorization } from "./auth.ts";
+import { ACCESS_TOKEN_TTL_SECONDS, authTtlSeconds, CLIENT_REGISTRATION_TTL_SECONDS } from "./config.ts";
 import { toolsCheckPage } from "./html.ts";
 import { handleMcp } from "./mcp.ts";
 import { syncArchive } from "./piyolog.ts";
 import { MCP_CORS_ALLOW_HEADERS, MCP_OAUTH_SCHEMES, MCP_SCOPE } from "./protocol.ts";
+import { limitOAuthPost, limitRequestBody } from "./request-body.ts";
 import { scanAsChatgpt } from "./selfcheck.ts";
 
 const DISCOVERY_METHODS = new Set([
@@ -26,11 +28,26 @@ const DISCOVERY_METHODS = new Set([
  * トークン発行・動的クライアント登録 (DCR)・メタデータ公開はライブラリが処理する。
  */
 function oauthProvider(env: Env) {
-  const ttl = authTtlSeconds(env);
   return new OAuthProvider({
     apiRoute: "/mcp",
     apiHandler: {
-      fetch: (request, env, ctx) => handleMcp(request, env, ctx),
+      async fetch(request, env, ctx) {
+        const url = new URL(request.url);
+        // The provider matches API routes by prefix. Only /mcp is served here.
+        if (url.pathname !== "/mcp") {
+          return new Response(null, { status: 404 });
+        }
+        if (!(await hasCurrentAuthorization(env, (ctx as ExecutionContext & { props?: unknown }).props))) {
+          return new Response(null, {
+            status: 401,
+            headers: {
+              "Cache-Control": "no-store",
+              "WWW-Authenticate": `Bearer error="invalid_token", resource_metadata="${url.origin}/.well-known/oauth-protected-resource/mcp"`,
+            },
+          });
+        }
+        return handleMcp(request, env, ctx);
+      },
     },
     defaultHandler: {
       fetch: (request, env, ctx) => app.fetch(request, env, ctx),
@@ -38,9 +55,14 @@ function oauthProvider(env: Env) {
     authorizeEndpoint: "/authorize",
     tokenEndpoint: "/oauth/token",
     clientRegistrationEndpoint: "/oauth/register",
-    accessTokenTTL: ttl,
-    refreshTokenTTL: ttl,
-    clientRegistrationTTL: ttl,
+    accessTokenTTL: Math.min(ACCESS_TOKEN_TTL_SECONDS, authTtlSeconds(env)),
+    refreshTokenTTL: authTtlSeconds(env),
+    clientRegistrationTTL: CLIENT_REGISTRATION_TTL_SECONDS,
+    async tokenExchangeCallback({ props }) {
+      if (!(await hasCurrentAuthorization(env, props))) {
+        throw new OAuthError("invalid_grant", { description: "Authorization changed. Connect again." });
+      }
+    },
     scopesSupported: [MCP_SCOPE],
     // DCR を使わず、URL 形式の client_id (Client ID Metadata Document) で来るクライアントも受け付ける。
     clientIdMetadataDocumentEnabled: true,
@@ -198,6 +220,29 @@ async function withBearerTokenType(response: Response): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (request.method === "POST") {
+      const oauthRequest = await limitOAuthPost(request, url.pathname, env);
+      if (oauthRequest instanceof Response) return oauthRequest;
+      request = oauthRequest;
+      if (url.pathname === "/authorize") {
+        const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
+        if (!(await env.PASSWORD_RATE_LIMIT.limit({ key })).success) {
+          return new Response("Too many requests", {
+            status: 429,
+            headers: { "Retry-After": "60", "Cache-Control": "no-store" },
+          });
+        }
+      }
+      if (["/mcp", "/authorize", "/authorize/google"].includes(url.pathname)) {
+        const bounded = await limitRequestBody(request);
+        if (!bounded) {
+          const response = new Response("Request body too large", { status: 413 });
+          return url.pathname === "/mcp" ? withCors(request, response) : response;
+        }
+        request = bounded;
+      }
+    }
 
     if (url.pathname === "/chatgpt-tools.json") {
       return Response.json(await scanAsChatgpt(url.origin, (check) => serveMcp(check, env, ctx)), {

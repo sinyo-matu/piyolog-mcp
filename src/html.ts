@@ -130,12 +130,12 @@ function page(title: string, body: string): string {
 </html>`;
 }
 
-export function homePage(origin: string, child = "Baby"): Response {
+export function homePage(origin: string): Response {
   const mcp = `${origin}/mcp`;
   const html = page(
     "ぴよログ MCP",
     `
-    <h1>${escapeHtml(child)}のぴよログ MCP</h1>
+    <h1>ぴよログ MCP</h1>
     <p>記録の確認は Claude または ChatGPT から行います。このサイトに閲覧用の画面はありません。</p>
     <div class="client">接続先<br><code>${escapeHtml(mcp)}</code></div>
     <p>パスワード（または許可された Google アカウント）は、各アプリの連携画面で入力してください。</p>

@@ -30,7 +30,7 @@ MCP エンドポイント: `https://<your-worker>.workers.dev/mcp`
 
 ## セットアップ
 
-必要なもの: Node.js 22+、Cloudflare アカウント、ぴよログ Data Feed の URL。
+必要なもの: Node.js 22.19.0 以上、Cloudflare アカウント、ぴよログ Data Feed の URL。
 
 ```bash
 git clone <this-repo>
@@ -45,8 +45,8 @@ cp .dev.vars.example .dev.vars
 AUTH_PASSWORD=        # 認証用のパスワード
 COOKIE_ENCRYPTION_KEY=  # openssl rand -hex 32
 PIYOLOG_FEED_URL=       # ぴよログ Data Feed の URL
-CHILD_NAME=Baby         # ツール説明に出す呼び名。実名は任意
-AUTH_TTL_SECONDS=15552000  # 再認証までの秒。未設定なら半年（180日）
+CHILD_NAME=Baby          # 認証済みの MCP ツール説明に出す呼び名
+AUTH_TTL_SECONDS=2592000 # リフレッシュトークンの有効期間。未設定なら30日
 ```
 
 KV を作り、`wrangler.jsonc` の `OAUTH_KV.id` を自分の ID に差し替えます。メンテナの本番 ID が残っているので、フォークしたら必ず置き換えてください。
@@ -70,7 +70,7 @@ npx wrangler deploy
 
 ## Google でログイン（任意）
 
-認可画面に「Google でログインして許可する」ボタンを出せます。パスワードでのログインもそのまま使えます。通すのは `GOOGLE_ALLOWED_DOMAINS` に書いた Google Workspace 組織のアカウントだけです（ID トークンの `hd` で判定。メールアドレスの末尾ではありません）。カンマ区切りで複数書けます。空ならボタンは出ません。
+認可画面に「Google でログインして許可する」ボタンを出せます。`GOOGLE_LOGIN_ENABLED=true` とクライアント ID、シークレット、許可ドメインが必要です。パスワードでのログインも利用できます。通すのは `GOOGLE_ALLOWED_DOMAINS` に書いた Google Workspace 組織のアカウントだけです（ID トークンの `hd` で判定）。カンマ区切りで複数書けます。
 
 1. Google Cloud Console の「API とサービス → 認証情報」で OAuth クライアント ID（ウェブアプリケーション）を作る
 2. 承認済みのリダイレクト URI に `https://<your-worker>.workers.dev/callback/google` を入れる（ローカルなら `http://localhost:8787/callback/google`）
@@ -81,7 +81,7 @@ npx wrangler deploy
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 ```
 
-`GOOGLE_CLIENT_ID` / `GOOGLE_ALLOWED_DOMAINS` は秘密ではないので `wrangler.jsonc` の `vars` に書くか、GitHub Actions の variable に入れます。ローカルでは `.dev.vars` に書きます。
+`GOOGLE_LOGIN_ENABLED` / `GOOGLE_CLIENT_ID` / `GOOGLE_ALLOWED_DOMAINS` は秘密ではないので `wrangler.jsonc` の `vars` に書くか、GitHub Actions の variable に入れます。ローカルでは `.dev.vars` に書きます。
 
 `GOOGLE_CLIENT_SECRET` は任意なので `wrangler.jsonc` の `secrets.required` に入れていません（入れると、使わない人のデプロイが失敗します）。そのためローカルでは `.dev.vars` に書いても読み込まれません。ローカルで Google ログインを試すときは起動時に渡します。
 
@@ -91,7 +91,7 @@ npx wrangler dev --var GOOGLE_CLIENT_SECRET:xxxx
 
 ## GitHub Actions でのデプロイ
 
-`main` への push で type-check のあと、GitHub のリポジトリシークレットを Cloudflare Worker secrets に載せてデプロイします。再認証までの秒数 `AUTH_TTL_SECONDS` は秘密ではないので、`wrangler.jsonc` の `vars` にデフォルト（180日）を置き、GitHub の Actions variable で上書きできます。
+`main` への push でテストのあと、GitHub のリポジトリシークレットを Cloudflare Worker secrets に載せてデプロイします。アクセストークンは最長1時間です。リフレッシュトークンの有効期間は既定で30日で、`AUTH_TTL_SECONDS` で変更できます。Google ログインを無効にするには `GOOGLE_LOGIN_ENABLED` を `false` にしてデプロイしてください。GitHub Actions では必要な Google 設定が欠けている場合も無効になります。
 
 リポジトリの Settings → Secrets and variables → Actions に次を追加してください。
 
@@ -102,8 +102,10 @@ npx wrangler dev --var GOOGLE_CLIENT_SECRET:xxxx
 | `AUTH_PASSWORD` | 認証パスワード |
 | `COOKIE_ENCRYPTION_KEY` | OAuth 用署名鍵 |
 | `PIYOLOG_FEED_URL` | ぴよログ Data Feed の URL |
-| `CHILD_NAME` | ツール説明の呼び名 |
-| `AUTH_TTL_SECONDS` | 再認証までの秒（Actions **variable**。未設定なら 15552000 = 180日） |
+| `CHILD_NAME` | 認証済みの MCP ツール説明に出す呼び名 |
+| `AUTH_TTL_SECONDS` | リフレッシュトークンの有効期間（Actions **variable**。未設定なら 2592000 = 30日） |
+| `AUTH_GRANT_EPOCH` | 全連携を取り消すときに一度も使っていない値に変更（Actions **variable**） |
+| `GOOGLE_LOGIN_ENABLED` | Google ログインを有効にする場合は `true`（Actions **variable**。既定で無効） |
 | `GOOGLE_CLIENT_SECRET` | Google ログイン用（任意） |
 | `GOOGLE_CLIENT_ID` | Google ログイン用（Actions **variable**。任意） |
 | `GOOGLE_ALLOWED_DOMAINS` | ログインを許す Workspace ドメイン（Actions **variable**。任意） |
@@ -115,12 +117,13 @@ gh secret set AUTH_PASSWORD
 gh secret set COOKIE_ENCRYPTION_KEY
 gh secret set PIYOLOG_FEED_URL
 gh secret set CHILD_NAME
-# 任意。未設定なら wrangler.jsonc の 180日
-# gh variable set AUTH_TTL_SECONDS --body 15552000
+# 任意。未設定なら wrangler.jsonc の 30日
+# gh variable set AUTH_TTL_SECONDS --body 2592000
 # Google ログインを使う場合
 # gh secret set GOOGLE_CLIENT_SECRET
 # gh variable set GOOGLE_CLIENT_ID --body xxx.apps.googleusercontent.com
 # gh variable set GOOGLE_ALLOWED_DOMAINS --body example.co.jp
+# gh variable set GOOGLE_LOGIN_ENABLED --body true
 ```
 
 未設定のまま `main` に push すると、空の値で本番シークレットを上書きしないようデプロイ前に失敗します。ローカルの `wrangler dev` はこれまでどおり `.dev.vars` を読みます。
